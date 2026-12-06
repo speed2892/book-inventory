@@ -252,7 +252,7 @@
 
   @media print {
     body { background: #fff; margin: 0; }
-    .toolbar, .cycle-box, .sync-status { display: none; }
+    .toolbar, .cycle-box, .sync-status, .period-badge, .mobile-hint { display: none; }
     .table-wrap {
       border: none; padding: 0; overflow: visible; max-height: none;
       width: auto; max-width: none;
@@ -264,7 +264,7 @@
     .print-table {
       display: table;
       font-size: 10px;
-      width: auto;
+      width: 100%;   /* 용지 폭(여백 안쪽)을 항상 꽉 채움 */
       min-width: 0;
       table-layout: fixed;
       border-collapse: collapse;
@@ -276,9 +276,8 @@
     }
     .print-table thead th { background: #e6e6e6; font-weight: bold; }
     .print-table th.active-period { background: #cfe2ff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .print-table th.p-col-code, .print-table td.p-col-code { width: 42px; }
-    .print-table th.p-col-name, .print-table td.p-col-name { width: 210px; text-align: left; white-space: normal; }
-    .print-table td.p-data { width: 34px; }
+    /* 열 너비는 인쇄표의 <colgroup>(비율)로 정한다 */
+    .print-table td.p-col-name { text-align: left; white-space: normal; }
     .print-table td.p-subline { font-size: 8px; color: #333; }
     /* 한 줄이 페이지 사이에서 잘리지 않게 */
     .print-table tr { page-break-inside: avoid; break-inside: avoid; }
@@ -1398,7 +1397,11 @@ function buildPrintTable() {
     bodyHtml += '</tr>';
   });
 
-  printTable.innerHTML = '<thead>' + theadHtml + '</thead><tbody>' + bodyHtml + '</tbody>';
+  // 용지 폭 기준 비율: 품목번호 5%, 문헌명 21%, 숫자 19칸이 나머지 74%를 똑같이 나눔
+  let colgroup = '<colgroup><col style="width:5%"><col style="width:21%">';
+  for (let i = 0; i < COLS_PER_ROW; i++) colgroup += '<col style="width:' + (74 / COLS_PER_ROW).toFixed(3) + '%">';
+  colgroup += '</colgroup>';
+  printTable.innerHTML = colgroup + '<thead>' + theadHtml + '</thead><tbody>' + bodyHtml + '</tbody>';
 }
 
 function exportExcel() {
@@ -1706,37 +1709,13 @@ initCloudSync();
 // 인쇄 직전에 표의 실제 렌더링 폭을 측정해서 필요한 비율만큼 줄인다.
 function applyPrintScale() {
   // 입력칸(input) 없이 텍스트로만 이루어진 인쇄 전용 표를 매번 최신 값으로 새로 만든다.
+  // 표 폭은 CSS(width:100% + 열 비율)로 용지 폭에 정확히 맞추므로, 따로 크기를 재서 줄이지 않는다.
+  // (브라우저마다 인쇄 직전 측정값이 달라 여백이 어긋나던 문제를 없앰)
   buildPrintTable();
-
   const table = document.getElementById('printTable');
   const wrap = document.querySelector('.table-wrap');
-  if (!table || !wrap) return;
-
-  // 이전에 적용된 크기 조정을 먼저 풀어야 "실제 폭"을 정확히 잴 수 있다.
-  table.style.transform = 'none';
-  table.style.zoom = '';
-  wrap.style.width = 'auto';
-  wrap.style.height = 'auto';
-
-  const mmToPx = 96 / 25.4;
-  const A4_WIDTH_MM = 297;  // A4 가로
-  const PAGE_MARGIN_MM = 8; // @page margin과 동일하게 맞춘다
-  const availablePx = (A4_WIDTH_MM - PAGE_MARGIN_MM * 2) * mmToPx - 4;
-
-  const naturalWidth = table.scrollWidth;
-  let scale = naturalWidth > 0 ? availablePx / naturalWidth : 1;
-  if (scale > 1.2) scale = 1.2;   // 여유가 있으면 조금 키워서 읽기 쉽게
-  if (scale < 0.3) scale = 0.3;   // 너무 작아져서 아예 안 보이는 것은 방지
-
-  // zoom은 실제 크기 자체를 바꾸므로 여러 쪽으로 나뉠 때도 줄이 잘리지 않는다.
-  // (zoom을 지원하지 않는 브라우저에서는 예전처럼 transform으로 줄인다)
-  if ('zoom' in table.style) {
-    table.style.zoom = scale.toFixed(3);
-  } else {
-    table.style.transform = 'scale(' + scale.toFixed(3) + ')';
-    wrap.style.width = (naturalWidth * scale) + 'px';
-    wrap.style.height = (table.scrollHeight * scale) + 'px';
-  }
+  if (table) { table.style.transform = 'none'; table.style.zoom = ''; }
+  if (wrap) { wrap.style.width = ''; wrap.style.height = ''; }
 }
 
 function resetPrintScale() {
