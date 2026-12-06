@@ -146,6 +146,9 @@
   .data-cell input.current-stock:focus { color: #c0392b; }
   tr.section .data-cell, tr.section td { background: #d9d9d9; }
   tr.add-row-btn td { background: #f5f9ff; padding: 4px; }
+  /* 이번 6개월 동안 재고가 한 번도 없는 품목은 숨김 ('모든 품목 보기'를 켜면 보임) */
+  tr.row-hidden { display: none; }
+  .show-all-label { font-size: 13px; display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; cursor: pointer; }
   tr.add-row-btn button {
     font-size: 11px; padding: 3px 10px; border: 1px dashed #7aa7e0; background: #eef4ff;
     color: #2a5db0; border-radius: 4px; cursor: pointer;
@@ -305,7 +308,9 @@
   <button onclick="window.print()">🖨️ 인쇄</button>
   <button onclick="saveNow()">💾 저장</button>
   <button onclick="exportExcel()">📊 엑셀로 내보내기</button>
+  <button onclick="startNextCycle()">▶ 다음 6개월 시작</button>
   <button onclick="resetAll()">↺ 초기화</button>
+  <label class="show-all-label"><input type="checkbox" id="showAllItems"> 모든 품목 보기</label>
   <button id="installBtn" onclick="installApp()" style="display:none;">📲 앱 설치</button>
 </div>
 <div class="mobile-hint">📱 휴대폰·태블릿에서는 표를 좌우로 밀어서 확인하세요. 품목번호와 문헌명은 왼쪽에 고정됩니다.</div>
@@ -1154,6 +1159,90 @@ function buildTable() {
   // 품목명 입력칸들이 실제 화면(글꼴 크기 등)에 맞춰 정확한 폭으로 보이도록,
   // 표가 화면에 모두 붙은 뒤(= 정확한 스타일을 읽을 수 있는 시점에) 다시 한 번 계산한다.
   tbody.querySelectorAll('.item-name-input').forEach(autosizeNameInput);
+  applyRowVisibility();
+}
+
+// ---- 재고가 없는 품목 숨기기 ----
+// 재고 보고에 나오지 않는(이번 6개월 동안 숫자가 하나도 없는) 품목은 화면·인쇄·엑셀에서 빼서,
+// 실제 보고서에 나오는 품목만 보이게 한다. 방금 '+ 품목 추가'로 만든(이름이 빈) 줄은 숨기지 않는다.
+const SHOW_ALL_KEY = 'inventoryList_showAll';
+function rowHasData(tr) {
+  return [...tr.querySelectorAll('.data-cell input')].some(i => i.value !== '');
+}
+function rowHasName(tr) {
+  const nameCell = tr.cells[1];
+  if (!nameCell) return false;
+  const inputs = [...nameCell.querySelectorAll('input')].filter(i => !i.classList.contains('abbr-input'));
+  if (inputs.length) return inputs.some(i => i.value.trim() !== '');
+  return nameCell.textContent.trim() !== '';
+}
+function applyRowVisibility() {
+  let showAll = false;
+  try { showAll = localStorage.getItem(SHOW_ALL_KEY) === '1'; } catch (e) {}
+  const cb = document.getElementById('showAllItems');
+  if (cb) cb.checked = showAll;
+  document.querySelectorAll('#tbody tr').forEach(tr => {
+    if (!tr.querySelector('.data-cell')) return; // 구분 제목줄, '+ 품목 추가' 줄
+    const hide = !showAll && !rowHasData(tr) && rowHasName(tr);
+    tr.classList.toggle('row-hidden', hide);
+  });
+}
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'showAllItems') {
+    try { localStorage.setItem(SHOW_ALL_KEY, e.target.checked ? '1' : '0'); } catch (err) {}
+    applyRowVisibility();
+  }
+});
+
+// ---- 다음 6개월 시작 ----
+// 지금 6개월 표를 클라우드에 보관하고, 마지막 달(예: 11월) 현재고를 새 표의 '원재고'로 넘긴다.
+// 마지막 달 보고에 없던 품목은 넘어가지 않으므로, 새 표에는 최신 보고서에 있는 품목만 남는다.
+async function startNextCycle() {
+  const months = CYCLES[cycleSelect.value] || CYCLES['9'];
+  const last = months[5];
+  const next = (last % 12) + 1;
+  const saved = loadSaved();
+  const extra = loadExtra();
+  const year = parseInt(localStorage.getItem(YEAR_KEY) || String(new Date().getFullYear()), 10);
+  const crosses = months.some((m, i) => i > 0 && m < months[i - 1]);
+  const lastYear = crosses ? year + 1 : year;
+  const newYear = (next === 1) ? lastYear + 1 : lastYear;
+
+  if (!confirm(months[0] + '월~' + last + '월 조사표를 보관하고, ' + newYear + '년 ' + next + '월부터 새 조사표를 시작할까요?\n\n'
+    + '· ' + last + '월 현재고가 새 표의 원재고로 넘어갑니다.\n'
+    + '· ' + last + '월 보고에 없던 품목은 새 표에서 빠집니다 (\'모든 품목 보기\'로 다시 볼 수 있음).\n'
+    + '· 지금 표는 클라우드에 따로 보관됩니다.')) return;
+
+  const archiveId = 'archive-' + year + '-' + String(months[0]).padStart(2, '0');
+  const archive = { saved, extra, year: String(year), cycle: cycleSelect.value, archivedAt: new Date().toISOString() };
+  try { localStorage.setItem('inventoryList_' + archiveId, JSON.stringify(archive)); } catch (e) {}
+  if (db) {
+    try { await db.collection('jaego').doc(archiveId).set(archive); }
+    catch (e) { if (!confirm('클라우드 보관에 실패했습니다. (이 기기에는 보관됨)\n그래도 새 조사표를 시작할까요?')) return; }
+  }
+
+  const LAST_CUR = 17; // 마지막 달 현재고 칸
+  const newSaved = {};
+  const prefixes = new Set();
+  Object.keys(saved).forEach(k => {
+    const m = k.match(/^(r\d+|extra-.+)-(\d+)$/);
+    if (m) { prefixes.add(m[1]); return; }
+    newSaved[k] = saved[k]; // 품목 이름·잡지 제목 등은 그대로 유지
+  });
+  prefixes.forEach(pre => {
+    const v = saved[pre + '-' + LAST_CUR];
+    if (v !== undefined && v !== '') newSaved[pre + '-0'] = v;
+  });
+
+  localStorage.setItem(YEAR_KEY, String(newYear));
+  const yEl = document.getElementById('ymYear');
+  if (yEl) yEl.value = String(newYear);
+  localStorage.setItem(CYCLE_KEY, String(next));
+  cycleSelect.value = String(next);
+  saveSaved(newSaved);
+  applyCycle(cycleSelect.value);
+  buildTable();
+  alert(newYear + '년 ' + next + '월부터 새 조사표를 시작했습니다.');
 }
 
 
@@ -1280,6 +1369,7 @@ function buildPrintTable() {
   let bodyHtml = '';
   document.querySelectorAll('#tbody tr').forEach(tr => {
     if (tr.classList.contains('add-row-btn')) return;
+    if (tr.classList.contains('row-hidden')) return;
     if (tr.classList.contains('section')) {
       bodyHtml += '<tr class="p-section"><td colspan="21">' + escapeHtml(tr.textContent.trim()) + '</td></tr>';
       return;
@@ -1339,6 +1429,7 @@ function exportExcel() {
 
   document.querySelectorAll('#tbody tr').forEach(tr => {
     if (tr.classList.contains('add-row-btn')) return;
+    if (tr.classList.contains('row-hidden')) return;
     if (tr.classList.contains('section')) {
       currentSection = tr.textContent.trim();
       aoa.push([currentSection]);
@@ -1586,6 +1677,15 @@ function applyCycle(cycleKey) {
 }
 
 const cycleSelect = document.getElementById('cycleSelect');
+// 1~12월 어느 달로 시작해도 선택할 수 있도록, 목록에 없는 시작월은 자동으로 추가
+for (let m = 1; m <= 12; m++) {
+  if (![...cycleSelect.options].some(o => o.value === String(m))) {
+    const opt = document.createElement('option');
+    opt.value = String(m);
+    opt.textContent = m + '월부터 (' + CYCLES[String(m)].join(',') + '월)';
+    cycleSelect.appendChild(opt);
+  }
+}
 const savedCycle = localStorage.getItem(CYCLE_KEY);
 cycleSelect.value = savedCycle || '9';
 cycleSelect.addEventListener('change', () => {
