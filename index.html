@@ -650,6 +650,8 @@ function recomputeRow(inputs) {
     }
     const cur = num(curInp.value);
 
+    // 시작월 이후에 처음 등장한 품목(새 품목)은 이전 재고 0으로 보고, 들어온 만큼 입고로 계산
+    if (opening === null && p > 0) opening = 0;
     if (opening === null) {
       // 기준이 되는 이전 재고가 없음 = 이 달이 시작점 → 출고/입고 계산 안 함
       outInp.value = '';
