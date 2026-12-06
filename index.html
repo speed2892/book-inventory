@@ -263,7 +263,7 @@
     #invTable { display: none; }
     .print-table {
       display: table;
-      font-size: 9px;
+      font-size: 10px;
       width: auto;
       min-width: 0;
       table-layout: fixed;
@@ -276,15 +276,17 @@
     }
     .print-table thead th { background: #e6e6e6; font-weight: bold; }
     .print-table th.active-period { background: #cfe2ff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .print-table th.p-col-code, .print-table td.p-col-code { width: 40px; }
-    .print-table th.p-col-name, .print-table td.p-col-name { width: 150px; text-align: left; white-space: normal; }
-    .print-table td.p-data { width: 27px; }
-    .print-table td.p-subline { font-size: 7.5px; color: #333; }
+    .print-table th.p-col-code, .print-table td.p-col-code { width: 42px; }
+    .print-table th.p-col-name, .print-table td.p-col-name { width: 210px; text-align: left; white-space: normal; }
+    .print-table td.p-data { width: 34px; }
+    .print-table td.p-subline { font-size: 8px; color: #333; }
+    /* 한 줄이 페이지 사이에서 잘리지 않게 */
+    .print-table tr { page-break-inside: avoid; break-inside: avoid; }
     .print-table .p-hint { font-style: italic; color: #999; }
     .print-table tr.p-section td {
       background: #d9d9d9; font-weight: bold; text-align: left; padding-left: 6px;
     }
-    @page { size: A4 portrait; margin: 8mm; }
+    @page { size: A4 landscape; margin: 8mm; }
   }
 </style>
 </head>
@@ -1699,7 +1701,7 @@ applyCycle(cycleSelect.value);
 buildTable();
 initCloudSync();
 
-// ---- 인쇄: A4 세로 용지 폭에 맞춰 표 전체를 자동 축소 ----
+// ---- 인쇄: A4 가로 용지 폭에 맞춰 표 전체 크기를 자동 조정 ----
 // 품목 수가 많아지거나(추가 품목) 열이 늘어나도(월 수 등) 항상 한 페이지 폭 안에 들어가도록,
 // 인쇄 직전에 표의 실제 렌더링 폭을 측정해서 필요한 비율만큼 줄인다.
 function applyPrintScale() {
@@ -1710,30 +1712,37 @@ function applyPrintScale() {
   const wrap = document.querySelector('.table-wrap');
   if (!table || !wrap) return;
 
-  // 이전에 적용된 축소를 먼저 풀어야 "실제 폭"을 정확히 잴 수 있다.
+  // 이전에 적용된 크기 조정을 먼저 풀어야 "실제 폭"을 정확히 잴 수 있다.
   table.style.transform = 'none';
+  table.style.zoom = '';
   wrap.style.width = 'auto';
   wrap.style.height = 'auto';
 
   const mmToPx = 96 / 25.4;
-  const A4_WIDTH_MM = 210;
+  const A4_WIDTH_MM = 297;  // A4 가로
   const PAGE_MARGIN_MM = 8; // @page margin과 동일하게 맞춘다
-  const availablePx = (A4_WIDTH_MM - PAGE_MARGIN_MM * 2) * mmToPx;
+  const availablePx = (A4_WIDTH_MM - PAGE_MARGIN_MM * 2) * mmToPx - 4;
 
   const naturalWidth = table.scrollWidth;
   let scale = naturalWidth > 0 ? availablePx / naturalWidth : 1;
-  if (scale > 1) scale = 1;       // 이미 다 들어가면 굳이 키우지 않는다
+  if (scale > 1.2) scale = 1.2;   // 여유가 있으면 조금 키워서 읽기 쉽게
   if (scale < 0.3) scale = 0.3;   // 너무 작아져서 아예 안 보이는 것은 방지
 
-  table.style.transform = 'scale(' + scale.toFixed(3) + ')';
-  wrap.style.width = (naturalWidth * scale) + 'px';
-  wrap.style.height = (table.scrollHeight * scale) + 'px';
+  // zoom은 실제 크기 자체를 바꾸므로 여러 쪽으로 나뉠 때도 줄이 잘리지 않는다.
+  // (zoom을 지원하지 않는 브라우저에서는 예전처럼 transform으로 줄인다)
+  if ('zoom' in table.style) {
+    table.style.zoom = scale.toFixed(3);
+  } else {
+    table.style.transform = 'scale(' + scale.toFixed(3) + ')';
+    wrap.style.width = (naturalWidth * scale) + 'px';
+    wrap.style.height = (table.scrollHeight * scale) + 'px';
+  }
 }
 
 function resetPrintScale() {
   const table = document.getElementById('printTable');
   const wrap = document.querySelector('.table-wrap');
-  if (table) table.style.transform = 'none';
+  if (table) { table.style.transform = 'none'; table.style.zoom = ''; }
   if (wrap) { wrap.style.width = ''; wrap.style.height = ''; }
 }
 
