@@ -142,7 +142,9 @@
   .data-cell input.current-stock {
     color: #c0392b;
     font-weight: bold;
+    background: #ffeeb0;   /* 현재고 칸만 노란색으로 구별 */
   }
+  th.cur-head { background: #ffe28a !important; color: #8a4b00; }
   .data-cell input.current-stock:focus { color: #c0392b; }
   tr.section .data-cell, tr.section td { background: #d9d9d9; }
   tr.add-row-btn td { background: #f5f9ff; padding: 4px; }
@@ -279,6 +281,11 @@
     /* 열 너비는 인쇄표의 <colgroup>(비율)로 정한다 */
     .print-table td.p-col-name { text-align: left; white-space: normal; }
     .print-table td.p-subline { font-size: 8px; color: #333; }
+    /* 현재고 칸만 노란색 + 진한 글씨로 구별 */
+    .print-table td.p-cur { background: #ffeeb0; font-weight: bold; color: #b0281a;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .print-table th.p-cur-head { background: #ffe28a !important; color: #8a4b00;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     /* 한 줄이 페이지 사이에서 잘리지 않게 */
     .print-table tr { page-break-inside: avoid; break-inside: avoid; }
     .print-table .p-hint { font-style: italic; color: #999; }
@@ -1362,7 +1369,10 @@ function buildPrintTable() {
     const labels = idx === 0 ? ['원재고', '입고', '현재고', '출고'] : ['입고', '현재고', '출고'];
     labels.forEach((sub, i) => {
       const id = 'sub' + idx + '-' + (idx === 0 ? i : i + 1);
-      theadHtml += '<th' + (activeIds.includes(id) ? ' class="active-period"' : '') + '>' + sub + '</th>';
+      const cls = [];
+      if (activeIds.includes(id)) cls.push('active-period');
+      if (sub === '현재고') cls.push('p-cur-head');
+      theadHtml += '<th' + (cls.length ? ' class="' + cls.join(' ') + '"' : '') + '>' + sub + '</th>';
     });
   });
   theadHtml += '</tr>';
@@ -1393,7 +1403,10 @@ function buildPrintTable() {
     bodyHtml += '<tr>';
     bodyHtml += '<td class="p-col-code">' + escapeHtml(code) + '</td>';
     bodyHtml += '<td class="p-col-name">' + (nameHtml || '&nbsp;') + '</td>';
-    values.forEach(v => { bodyHtml += '<td class="p-data">' + escapeHtml(v) + '</td>'; });
+    values.forEach((v, c) => {
+      const isCur = (c >= 2 && (c - 2) % 3 === 0); // 현재고 칸: 2,5,8,11,14,17
+      bodyHtml += '<td class="p-data' + (isCur ? ' p-cur' : '') + '">' + escapeHtml(v) + '</td>';
+    });
     bodyHtml += '</tr>';
   });
 
@@ -1697,6 +1710,11 @@ cycleSelect.addEventListener('change', () => {
   localStorage.setItem(CYCLE_KEY, cycleSelect.value);
   applyCycle(cycleSelect.value);
   scheduleCloudPush();
+});
+
+// 화면 표의 '현 재고' 제목 칸도 같은 색으로 표시
+document.querySelectorAll('#invTable thead th').forEach(th => {
+  if (th.textContent.replace(/\s/g, '') === '현재고') th.classList.add('cur-head');
 });
 
 setYearInput();
