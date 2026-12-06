@@ -136,6 +136,8 @@
     font-weight: bold;
   }
   .data-cell input.computed:focus { outline: none; }
+  /* 현재고 변화로 자동 계산된 입고 (직접 입력하면 일반 글자로 바뀜) */
+  .data-cell input.auto-in { color: #1a7f37; font-weight: bold; background: #eefaf1; }
   /* 현재고 칸은 한눈에 보이도록 항상 빨간색 글씨로 표시 */
   .data-cell input.current-stock {
     color: #c0392b;
@@ -295,6 +297,7 @@
   <select id="cycleSelect">
     <option value="9">9월부터 (9,10,11,12,1,2월)</option>
     <option value="3">3월부터 (3,4,5,6,7,8월)</option>
+    <option value="6">6월부터 (6,7,8,9,10,11월)</option>
   </select>
 </div>
 
@@ -466,10 +469,11 @@ const EXTRA_KEY = 'inventoryList_extra_v1';
 const YEAR_KEY = 'inventoryList_year';
 
 const CYCLE_KEY = 'inventoryList_cycle';
-const CYCLES = {
-  '9': [9,10,11,12,1,2],
-  '3': [3,4,5,6,7,8]
-};
+// 시작월부터 6개월 (예: '6' → 6,7,8,9,10,11월). 1~12월 어느 달로 시작해도 동작한다.
+const CYCLES = {};
+for (let m = 1; m <= 12; m++) {
+  CYCLES[String(m)] = [0,1,2,3,4,5].map(i => ((m - 1 + i) % 12) + 1);
+}
 
 // ---- 클라우드 동기화 (Firebase Firestore) ----
 const firebaseConfig = {
@@ -480,9 +484,17 @@ const firebaseConfig = {
   messagingSenderId: "791661547655",
   appId: "1:791661547655:web:fa6bfd0df7574b99faa822"
 };
-firebase.initializeApp(firebaseConfig);
-const db = firebase.firestore();
-const cloudDocRef = db.collection('jaego').doc('main');
+// Firebase 스크립트를 못 불러온 경우(인터넷 끊김, 미리보기 화면 등)에도 앱이 멈추지 않고
+// 이 기기에만 저장되는 모드로 계속 동작하게 한다.
+const cloudAvailable = (typeof firebase !== 'undefined');
+let db = null, cloudDocRef = null;
+if (cloudAvailable) {
+  try {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    cloudDocRef = db.collection('jaego').doc('main');
+  } catch (e) { console.warn('Firebase 초기화 실패:', e); cloudDocRef = null; }
+}
 
 let cloudPushTimer = null;
 let applyingRemote = false;
@@ -497,6 +509,7 @@ function updateSyncStatus(text, cls) {
 }
 
 function scheduleCloudPush() {
+  if (!cloudDocRef) { updateSyncStatus('⚠ 오프라인 (이 기기에만 저장됨)', 'warn'); return; }
   if (applyingRemote) return; // 원격 데이터를 반영하는 중이면 다시 쏘지 않음
   updateSyncStatus('🔄 저장 중...');
   clearTimeout(cloudPushTimer);
@@ -538,6 +551,7 @@ function applyRemoteData(data) {
 }
 
 function initCloudSync() {
+  if (!cloudDocRef) { updateSyncStatus('⚠ 오프라인 (이 기기에만 저장됨)', 'warn'); return; }
   cloudDocRef.onSnapshot((snap) => {
     if (!firstSnapshotHandled) {
       firstSnapshotHandled = true;
@@ -607,40 +621,56 @@ function numOrZero(v) {
   return isNaN(n) ? 0 : n;
 }
 
+// 입고 칸: 사용자가 직접 입력한 값이면 그대로 쓰고(dataset.manual='1'),
+// 직접 입력하지 않았으면 현재고 변화로 자동 계산한 값을 보여준다(dataset.auto='1').
+const IN_COLS = [1, 4, 7, 10, 13, 16];
+function isManualIn(inp) { return inp.dataset.manual === '1' && inp.value !== ''; }
+
 function recomputeRow(inputs) {
   const num = numOrZero;
-  let prevCur = 0;
-  let prevCurSet = false;
+  let prevCur = null; // 직전에 확인된 현재고 (없으면 null)
 
-  // 첫 번째 기간 (원재고 직접 입력)
-  const p0HasData = [0, 1, 2].some(i => inputs[i].value !== '');
-  if (p0HasData) {
-    const open0 = num(inputs[0].value);
-    const in0 = num(inputs[1].value);
-    const cur0 = num(inputs[2].value);
-    inputs[3].value = open0 + in0 - cur0;
-    prevCur = cur0;
-    prevCurSet = true;
-  } else {
-    inputs[3].value = '';
-  }
+  for (let p = 0; p < 6; p++) {
+    const inCol  = (p === 0) ? 1 : 4 + (p - 1) * 3;
+    const curCol = inCol + 1;
+    const outCol = inCol + 2;
+    const inInp = inputs[inCol], curInp = inputs[curCol], outInp = inputs[outCol];
 
-  // 이후 기간 (원재고 = 이전 기간의 현재고)
-  for (let p = 1; p < 6; p++) {
-    const base = 4 + (p - 1) * 3;
-    const pHasData = [base, base + 1].some(i => inputs[i].value !== '');
-    if (pHasData) {
-      const inP = num(inputs[base].value);
-      const curP = num(inputs[base + 1].value);
-      const opening = prevCurSet ? prevCur : 0;
-      inputs[base + 2].value = opening + inP - curP;
-      prevCur = curP;
-      prevCurSet = true;
-    } else {
-      // 해당 기간에 입력이 없으면 출고도 공란으로 두고,
-      // 다음 기간을 위해 마지막으로 확인된 현재고는 그대로 유지한다.
-      inputs[base + 2].value = '';
+    // 자동 입고 값은 매번 새로 계산하므로 먼저 지운다
+    if (!isManualIn(inInp)) { inInp.value = ''; delete inInp.dataset.auto; inInp.classList.remove('auto-in'); }
+
+    // 이 기간의 시작 재고: 첫 기간은 '원재고' 칸, 이후는 직전 기간 현재고
+    let opening = prevCur;
+    if (p === 0) opening = (inputs[0].value !== '') ? num(inputs[0].value) : null;
+
+    if (curInp.value === '') {
+      // 현재고가 없으면 계산하지 않음 (입고만 직접 넣은 경우는 그대로 둠)
+      outInp.value = '';
+      continue;
     }
+    const cur = num(curInp.value);
+
+    if (opening === null) {
+      // 기준이 되는 이전 재고가 없음 = 이 달이 시작점 → 출고/입고 계산 안 함
+      outInp.value = '';
+    } else if (isManualIn(inInp)) {
+      // 입고를 직접 넣었으면: 출고 = 시작재고 + 입고 - 현재고
+      outInp.value = opening + num(inInp.value) - cur;
+    } else {
+      // 입고를 안 넣었으면 현재고 변화로 자동 판단
+      //  - 재고가 늘었으면 그만큼 입고, 출고 0
+      //  - 재고가 줄었으면 그만큼 출고
+      const diff = cur - opening;
+      if (diff > 0) {
+        inInp.value = diff;
+        inInp.dataset.auto = '1';
+        inInp.classList.add('auto-in');
+        outInp.value = 0;
+      } else {
+        outInp.value = -diff;
+      }
+    }
+    prevCur = cur;
   }
 }
 
@@ -657,15 +687,22 @@ function makeDataInputs(tr, keyPrefix, defaults) {
     const key = keyPrefix + '-' + c;
     const savedVal = saved[key];
     input.value = (savedVal !== undefined) ? savedVal : (defaults && defaults[c] !== undefined ? defaults[c] : '');
+    const isIn = IN_COLS.includes(c);
+    if (isIn && input.value !== '') input.dataset.manual = '1';
 
     if (isCurrent) input.classList.add('current-stock');
 
     if (isOutput) {
       input.readOnly = true;
       input.classList.add('computed');
-      input.title = '자동 계산: 원재고+입고-현재고 (이전 기간 현재고가 다음 기간 원재고로 사용됨)';
+      input.title = '자동 계산: 이전 달 현재고 + 입고 - 현재고 (입고를 비워 두면 재고가 늘어난 만큼 입고로 자동 계산)';
     } else {
       input.addEventListener('input', () => {
+        if (isIn) {
+          // 입고 칸을 사람이 직접 고치면 '직접 입력'으로 취급, 지우면 다시 자동 계산
+          if (input.value === '') delete input.dataset.manual; else input.dataset.manual = '1';
+          delete input.dataset.auto; input.classList.remove('auto-in');
+        }
         const s = loadSaved();
         if (input.value === '') { delete s[key]; } else { s[key] = input.value; }
         saveSaved(s);
@@ -1520,7 +1557,7 @@ function setYearInput() {
 
 // ---- 시작월(9월/3월) 선택에 따라 헤더 라벨 갱신 + 현재 월 강조 ----
 function applyCycle(cycleKey) {
-  const months = CYCLES[cycleKey];
+  const months = CYCLES[cycleKey] || CYCLES['9'];
 
   // 헤더 라벨을 실제 월(예: "9월")로 교체
   for (let i = 0; i < 6; i++) {
