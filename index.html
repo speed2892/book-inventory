@@ -100,6 +100,8 @@
   .mag-extra-title::placeholder { color:#777; font-weight:normal; opacity:1; }
   .mag-extra-title:focus { background:#fff8d0; outline:1px solid #f0a500; }
   .mag-add-note { color:#1f4e78; font-weight:bold; margin-right:8px; }
+  td.col-code.mag-kind { font-weight: bold; color: #1f4e78; }
+  .abbr.mag-abbr { margin-left: 8px; font-size: 11px; }
   /* 잡지 행은 배경색·글씨색 구분 없이 다른 품목들과 완전히 같게 표시 */
   tr.magazine-row.awake-row td.col-name > span:first-child { color: inherit; font-weight: normal; }
   tr.magazine-row.watchtower-row td.col-name > span:first-child { color: inherit; font-weight: normal; }
@@ -845,13 +847,14 @@ function buildTable() {
     const isMagazine = isFixedMagazine(row);
     if (isMagazine) {
       tr.classList.add('magazine-row');
-      tr.classList.add(row.name.startsWith('파수대 ') ? 'watchtower-row' : 'awake-row');
-      const base = document.createElement('span');
-      base.textContent = row.name;
-      tdName.appendChild(base);
+      const isWatchtower = row.name.startsWith('파수대 ');
+      tr.classList.add(isWatchtower ? 'watchtower-row' : 'awake-row');
+      // 첫 칸(품목번호 자리)에는 잡지 종류(깨어라/파수대)를,
+      // 이름 칸에는 "깨어라 2018년 제2호" 대신 약자(g18.2)와 제목만 보여준다.
+      if (!row.code) { tdCode.textContent = isWatchtower ? '파수대' : '깨어라'; tdCode.classList.add('mag-kind'); }
       if (row.abbr) {
         const ab = document.createElement('span');
-        ab.className = 'abbr';
+        ab.className = 'abbr mag-abbr';
         ab.textContent = row.abbr;
         tdName.appendChild(ab);
       }
